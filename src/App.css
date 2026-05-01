@@ -64,7 +64,9 @@ h2 {
   color: var(--text-soft);
 }
 
-input {
+input,
+select,
+textarea {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid var(--input-border);
@@ -75,9 +77,15 @@ input {
   font: inherit;
 }
 
-input:focus {
+input:focus,
+select:focus,
+textarea:focus {
   outline: 2px solid var(--accent-soft);
   border-color: var(--accent);
+}
+
+textarea {
+  resize: vertical;
 }
 
 .rows {

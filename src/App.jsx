@@ -1,18 +1,33 @@
 import { useMemo, useState } from 'react'
 import './App.css'
 
-const DEFAULT_ENDPOINT = 'http://localhost:8000/'
+const DEFAULT_ENDPOINT = '/api/'
+const DEFAULT_METHOD = 'POST'
+const METHODS_WITHOUT_BODY = new Set(['GET', 'HEAD'])
 
 function makeRow(id) {
   return { id, key: '', value: '' }
+}
+
+function rowsToPayload(rows) {
+  return rows.reduce((acc, row) => {
+    if (row.key.trim() !== '') {
+      acc[row.key] = row.value
+    }
+    return acc
+  }, {})
 }
 
 function App() {
   const [rows, setRows] = useState([makeRow(1)])
   const [nextRowId, setNextRowId] = useState(2)
   const [endpoint, setEndpoint] = useState(DEFAULT_ENDPOINT)
+  const [method, setMethod] = useState(DEFAULT_METHOD)
   const [isSending, setIsSending] = useState(false)
   const [errors, setErrors] = useState({})
+  const [payloadError, setPayloadError] = useState('')
+  const [payloadInput, setPayloadInput] = useState('')
+  const [isPayloadDirty, setIsPayloadDirty] = useState(false)
   const [result, setResult] = useState({
     ok: null,
     status: null,
@@ -21,23 +36,16 @@ function App() {
   })
 
   const payloadPreview = useMemo(
-    () =>
-      JSON.stringify(
-        rows.reduce((acc, row) => {
-          if (row.key.trim() !== '') {
-            acc[row.key] = row.value
-          }
-          return acc
-        }, {}),
-        null,
-        2,
-      ),
+    () => JSON.stringify(rowsToPayload(rows), null, 2),
     [rows],
   )
 
   function addRow() {
     setRows((currentRows) => [...currentRows, makeRow(nextRowId)])
     setNextRowId((value) => value + 1)
+    setPayloadError('')
+    setPayloadInput('')
+    setIsPayloadDirty(false)
   }
 
   function removeRow(id) {
@@ -53,6 +61,9 @@ function App() {
       delete nextErrors[id]
       return nextErrors
     })
+    setPayloadError('')
+    setPayloadInput('')
+    setIsPayloadDirty(false)
   }
 
   function updateRow(id, field, value) {
@@ -66,6 +77,9 @@ function App() {
           : row,
       ),
     )
+    setPayloadError('')
+    setPayloadInput('')
+    setIsPayloadDirty(false)
   }
 
   function validateRows() {
@@ -109,10 +123,51 @@ function App() {
     }, {})
   }
 
+  function handlePayloadChange(event) {
+    const nextDraft = event.target.value
+    setPayloadInput(nextDraft)
+    setIsPayloadDirty(true)
+
+    try {
+      const parsed = JSON.parse(nextDraft)
+
+      if (
+        parsed === null ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed)
+      ) {
+        throw new Error('Payload must be a JSON object.')
+      }
+
+      const nextRows = Object.entries(parsed).map(([key, value], index) => ({
+        id: index + 1,
+        key,
+        value:
+          typeof value === 'string'
+            ? value
+            : value === null
+              ? 'null'
+              : JSON.stringify(value),
+      }))
+
+      setRows(nextRows.length > 0 ? nextRows : [makeRow(1)])
+      setNextRowId(nextRows.length > 0 ? nextRows.length + 1 : 2)
+      setErrors({})
+      setPayloadError('')
+      setPayloadInput('')
+      setIsPayloadDirty(false)
+    } catch {
+      setPayloadError('Enter a valid JSON object (for example: {"accountId":"12345"}).')
+    }
+  }
+
   function resetForm() {
     setRows([makeRow(1)])
     setNextRowId(2)
     setErrors({})
+    setPayloadError('')
+    setPayloadInput('')
+    setIsPayloadDirty(false)
     setResult({
       ok: null,
       status: null,
@@ -132,13 +187,20 @@ function App() {
     setResult({ ok: null, status: null, body: '', message: '' })
 
     try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(buildPayload()),
-      })
+      const payload = JSON.stringify(buildPayload())
+      const requestOptions = METHODS_WITHOUT_BODY.has(method)
+        ? {
+            method,
+          }
+        : {
+            method,
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: payload,
+          }
+
+      const response = await fetch(endpoint, requestOptions)
 
       const rawText = await response.text()
       let normalizedBody = rawText
@@ -153,7 +215,12 @@ function App() {
         ok: response.ok,
         status: response.status,
         body: normalizedBody,
-        message: response.ok ? 'Request sent successfully.' : 'Request failed.',
+        message:
+          response.ok
+            ? 'Request sent successfully.'
+            : response.status === 405
+              ? `Method ${method} is not allowed on this endpoint.`
+              : 'Request failed.',
       })
     } catch (error) {
       setResult({
@@ -183,12 +250,26 @@ function App() {
           <label className="endpoint-field">
             <span>Backend Endpoint</span>
             <input
-              type="url"
+              type="text"
               value={endpoint}
               onChange={(event) => setEndpoint(event.target.value)}
               required
-              placeholder="http://localhost:8000/"
+              placeholder="/api/ or http://localhost:8000/"
             />
+          </label>
+
+          <label className="endpoint-field">
+            <span>HTTP Method</span>
+            <select
+              value={method}
+              onChange={(event) => setMethod(event.target.value)}
+            >
+              <option value="POST">POST</option>
+              <option value="PUT">PUT</option>
+              <option value="PATCH">PATCH</option>
+              <option value="DELETE">DELETE</option>
+              <option value="GET">GET</option>
+            </select>
           </label>
 
           <div className="rows">
@@ -246,7 +327,14 @@ function App() {
       <section className="panel output-grid">
         <article>
           <h2>Payload Preview</h2>
-          <pre>{payloadPreview}</pre>
+          <textarea
+            value={isPayloadDirty ? payloadInput : payloadPreview}
+            onChange={handlePayloadChange}
+            rows={12}
+            spellCheck={false}
+            aria-label="Payload JSON editor"
+          />
+          {payloadError ? <p className="error">{payloadError}</p> : null}
         </article>
 
         <article>
